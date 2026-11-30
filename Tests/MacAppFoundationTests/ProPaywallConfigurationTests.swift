@@ -35,6 +35,34 @@ final class ProPaywallConfigurationTests: XCTestCase {
         XCTAssertEqual(paywallFeature.systemImage, purchaseFeature.systemImage)
         XCTAssertEqual(paywallFeature.title, purchaseFeature.title)
         XCTAssertEqual(paywallFeature.message, purchaseFeature.message)
+
+        let customPaywallTitleFeature = PurchaseFeature(
+            id: "voices",
+            systemImage: "waveform",
+            title: "Custom voices",
+            paywallTitle: "Unlimited custom voices",
+            message: "Unlock every voice.",
+            freeValue: "1 custom voice",
+            proValue: "Unlimited"
+        )
+        XCTAssertEqual(
+            ProPaywallFeature(customPaywallTitleFeature).title,
+            "Unlimited custom voices"
+        )
+
+        let blankPaywallTitleFeature = PurchaseFeature(
+            id: "voices",
+            systemImage: "waveform",
+            title: "Custom voices",
+            paywallTitle: "   ",
+            message: "Unlock every voice.",
+            freeValue: "1 custom voice",
+            proValue: "Unlimited"
+        )
+        XCTAssertEqual(
+            ProPaywallFeature(blankPaywallTitleFeature).title,
+            "Custom voices"
+        )
     }
 
     func testDefaultSelectionSkipsActivePlanWhenOtherPlansExist() {

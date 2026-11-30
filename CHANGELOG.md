@@ -4,6 +4,10 @@ All notable changes to MacAppFoundation will be documented in this file.
 
 ## 1.9.1 - 2026-11-30
 
+### Added
+
+- Added optional `PurchaseFeature.paywallTitle` so apps can keep neutral feature names in `title` for comparison tables while optionally overriding the headline used by `ProPaywallFeature` / `ProPaywallView`.
+
 ### Changed
 
 - Moved persisted `AppAnalyticsClient` installation IDs from Keychain to `UserDefaults` (`"\(stateStorageKey).installation"`), eliminating legacy Keychain access prompts for analytics.

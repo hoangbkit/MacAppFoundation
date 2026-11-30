@@ -23,7 +23,7 @@ public struct ProPaywallFeature: Identifiable, Hashable, Sendable {
         self.init(
             id: feature.id,
             systemImage: feature.systemImage,
-            title: feature.title,
+            title: feature.resolvedPaywallTitle,
             message: feature.message
         )
     }
