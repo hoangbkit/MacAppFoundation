@@ -235,7 +235,7 @@ struct FoundationDeveloperAnalyticsView: View {
         } header: {
             Text("Controls")
         } footer: {
-            Text("Persisted mode keeps the installation ID in Keychain and counters in UserDefaults. In-memory mode keeps both in memory for this client instance only.")
+            Text("Persisted mode keeps the installation ID and counters in UserDefaults. In-memory mode keeps both in memory for this client instance only.")
                 .foregroundStyle(theme.textSecondary)
         }
     }

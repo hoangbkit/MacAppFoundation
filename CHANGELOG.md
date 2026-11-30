@@ -2,6 +2,19 @@
 
 All notable changes to MacAppFoundation will be documented in this file.
 
+## 1.9.1 - 2026-11-30
+
+### Changed
+
+- Moved persisted `AppAnalyticsClient` installation IDs from Keychain to `UserDefaults` (`"\(stateStorageKey).installation"`), eliminating legacy Keychain access prompts for analytics.
+- Migrated Commerce's opt-in offline entitlement cache (`KeychainVerifiedEntitlementStore`) to the macOS Data Protection Keychain (`kSecUseDataProtectionKeychain: true`) as an `actor` off `@MainActor`, with non-synchronizable items and an internal bundle-ID-derived Keychain service (`"\(bundleID).MacAppFoundation.verified-entitlements"`).
+- Deprecated `AppAnalyticsConfiguration.keychainService` and `VerifiedEntitlementCachePolicy.keychainService` (and their `keychainService:` initializer parameters) for source compatibility; custom values are ignored.
+
+### Fixed
+
+- Prevented macOS Keychain ACL permission alerts when running Debug, TestFlight, and Production builds of the same app on the same machine.
+- Preserved and logged Keychain `OSStatus` codes on offline entitlement store failures, handled `errSecDuplicateItem` races on insert, refreshed `kSecAttrAccessible` on Keychain updates, and guarded against missing bundle identifiers when building entitlement context.
+
 ## Unreleased
 
 ### Added

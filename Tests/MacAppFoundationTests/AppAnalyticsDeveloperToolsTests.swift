@@ -155,13 +155,13 @@ final class AppAnalyticsDeveloperToolsTests: XCTestCase {
         )
     }
 
-    func testDeveloperSnapshotReflectsInMemoryStorageModeWithoutTouchingKeychain() async throws {
-        let keychainService = "com.hoangbkit.MacAppFoundationTests.DeveloperInMemory.\(UUID().uuidString)"
-        let secureStore = AppAnalyticsSecureStore(service: keychainService)
+    func testDeveloperSnapshotReflectsInMemoryStorageModeWithoutTouchingUserDefaults() async throws {
+        let stateKey = "analytics-developer-in-memory-\(UUID().uuidString)"
+        defer { deleteTestAnalyticsInstallationID(for: stateKey) }
         let client = AppAnalyticsClient(
             configuration: makeTestAnalyticsConfiguration(
                 appID: "developer-in-memory",
-                keychainService: keychainService,
+                stateStorageKey: stateKey,
                 uploadInterval: 300,
                 storageMode: .inMemory
             ),
@@ -179,8 +179,8 @@ final class AppAnalyticsDeveloperToolsTests: XCTestCase {
         let uploadedSnapshot = try await client.developerSnapshot()
         XCTAssertEqual(uploadedSnapshot.configuration.storageMode, .inMemory)
         XCTAssertNotNil(uploadedSnapshot.runtime.installationID)
-        let storedInKeychain = try await secureStore.string(for: "developer-in-memory.installation")
-        XCTAssertNil(storedInKeychain)
+        let storedInUserDefaults = UserDefaults.standard.string(forKey: "\(stateKey).installation")
+        XCTAssertNil(storedInUserDefaults)
     }
 }
 #endif

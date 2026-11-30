@@ -93,9 +93,9 @@ public final class PurchaseManager {
         )
         self.service = service
         self.now = { .now }
-        if let policy = configuration.offlineEntitlements.verifiedCachePolicy {
+        if configuration.offlineEntitlements.verifiedCachePolicy != nil {
             self.entitlementStore = KeychainVerifiedEntitlementStore(
-                service: policy.keychainService
+                service: VerifiedEntitlementCachePolicy.resolvedKeychainService()
             )
         } else {
             self.entitlementStore = nil
@@ -416,9 +416,12 @@ public final class PurchaseManager {
             verifiedContext = nil
         }
         let newlyVerifiedContext = recordContext ?? verifiedContext
-        let persistedContext = usesOfflineCache && newlyVerifiedContext == nil
-            ? loadLastVerifiedContext()
-            : nil
+        let persistedContext: PurchaseEntitlementContext?
+        if usesOfflineCache, newlyVerifiedContext == nil {
+            persistedContext = await loadLastVerifiedContext()
+        } else {
+            persistedContext = nil
+        }
 
         let context = newlyVerifiedContext
             ?? persistedContext
@@ -450,10 +453,6 @@ public final class PurchaseManager {
             )
         }
 
-        if let newlyVerifiedContext {
-            persistVerifiedContext(newlyVerifiedContext)
-        }
-
         entitlementState = liveState
         entitlementContext = context
         accessState = resolution.state
@@ -461,8 +460,27 @@ public final class PurchaseManager {
            resolution.state.snapshot?.activeProductIDs.contains(pendingProductID) == true {
             activity = .idle
         }
-        applyCacheMutation(resolution.cacheMutation)
         updateEntitlementRetry(shouldRetry: resolution.shouldRetry)
+
+        if let newlyVerifiedContext {
+            await persistVerifiedContext(newlyVerifiedContext)
+        }
+        guard generation == serviceGeneration else { return [] }
+        guard refreshGeneration == entitlementRefreshGeneration else {
+            return await waitForEntitlementRefresh(
+                atLeast: entitlementRefreshGeneration
+            )
+        }
+
+        if let context {
+            await applyCacheMutation(resolution.cacheMutation, context: context)
+        }
+        guard generation == serviceGeneration else { return [] }
+        guard refreshGeneration == entitlementRefreshGeneration else {
+            return await waitForEntitlementRefresh(
+                atLeast: entitlementRefreshGeneration
+            )
+        }
 
         completeEntitlementRefresh(
             generation: refreshGeneration,
@@ -497,7 +515,7 @@ public final class PurchaseManager {
                 )
             }
 
-            let existingCache = loadVerifiedCache(context: context)
+            let existingCache = await loadVerifiedCache(context: context)
             let reconciliation = await reconciledCache(
                 liveRecords: records,
                 existingCache: existingCache,
@@ -522,7 +540,7 @@ public final class PurchaseManager {
             )
         }
 
-        let existingCache = loadVerifiedCache(context: context)
+        let existingCache = await loadVerifiedCache(context: context)
         let reconciliation = await reconciledCache(
             liveRecords: [],
             existingCache: existingCache,
@@ -789,7 +807,7 @@ public final class PurchaseManager {
 
     private func persistVerifiedContext(
         _ context: PurchaseEntitlementContext
-    ) {
+    ) async {
         guard let entitlementStore else { return }
 
         do {
@@ -798,9 +816,13 @@ public final class PurchaseManager {
                 verifiedAt: now()
             )
             let data = try JSONEncoder().encode(identity)
-            try entitlementStore.set(
+            try await entitlementStore.set(
                 data,
                 for: context.identityStorageAccount
+            )
+        } catch VerifiedEntitlementStoreError.keychainError(let status) {
+            Self.logger.warning(
+                "Verified StoreKit account identity could not be persisted (OSStatus \(status, privacy: .public)); live entitlement state is unchanged."
             )
         } catch {
             Self.logger.warning(
@@ -809,9 +831,10 @@ public final class PurchaseManager {
         }
     }
 
-    private func loadLastVerifiedContext() -> PurchaseEntitlementContext? {
+    private func loadLastVerifiedContext() async -> PurchaseEntitlementContext? {
         guard let entitlementStore,
-              let bundleID = Bundle.main.bundleIdentifier
+              let bundleID = Bundle.main.bundleIdentifier,
+              !bundleID.isEmpty
         else {
             return nil
         }
@@ -827,13 +850,13 @@ public final class PurchaseManager {
         #endif
 
         do {
-            let identities = try environments.compactMap {
-                environment -> PersistedPurchaseIdentity? in
+            var identities: [PersistedPurchaseIdentity] = []
+            for environment in environments {
                 let account = PurchaseEntitlementContext.identityStorageAccount(
                     bundleID: bundleID,
                     environment: environment
                 )
-                guard let data = try entitlementStore.data(for: account),
+                guard let data = try await entitlementStore.data(for: account),
                       let identity = try? JSONDecoder().decode(
                           PersistedPurchaseIdentity.self,
                           from: data
@@ -841,12 +864,17 @@ public final class PurchaseManager {
                       identity.isValid(forBundleID: bundleID),
                       identity.environment == environment
                 else {
-                    return nil
+                    continue
                 }
-                return identity
+                identities.append(identity)
             }
 
             return identities.max(by: { $0.verifiedAt < $1.verifiedAt })?.context
+        } catch VerifiedEntitlementStoreError.keychainError(let status) {
+            Self.logger.warning(
+                "Last verified StoreKit account identity could not be read (OSStatus \(status, privacy: .public)); live StoreKit verification remains authoritative."
+            )
+            return nil
         } catch {
             Self.logger.warning(
                 "Last verified StoreKit account identity could not be read; live StoreKit verification remains authoritative."
@@ -867,7 +895,9 @@ public final class PurchaseManager {
     private static func context(
         from records: [EntitlementRecord]
     ) -> PurchaseEntitlementContext? {
-        let bundleID = Bundle.main.bundleIdentifier ?? ""
+        guard let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty else {
+            return nil
+        }
         let identified = records.compactMap { record -> PurchaseEntitlementContext? in
             guard let appTransactionID = record.appTransactionID,
                   record.environment != .unknown
@@ -896,11 +926,11 @@ public final class PurchaseManager {
 
     private func loadVerifiedCache(
         context: PurchaseEntitlementContext
-    ) -> VerifiedEntitlementCache? {
+    ) async -> VerifiedEntitlementCache? {
         guard let entitlementStore else { return nil }
 
         do {
-            guard let data = try entitlementStore.data(
+            guard let data = try await entitlementStore.data(
                 for: context.storageAccount
             ) else {
                 return nil
@@ -913,6 +943,11 @@ public final class PurchaseManager {
                 return nil
             }
             return cache
+        } catch VerifiedEntitlementStoreError.keychainError(let status) {
+            Self.logger.warning(
+                "Verified entitlement cache could not be read (OSStatus \(status, privacy: .public)); live StoreKit verification remains authoritative."
+            )
+            return nil
         } catch {
             Self.logger.warning(
                 "Verified entitlement cache could not be read; live StoreKit verification remains authoritative."
@@ -921,10 +956,11 @@ public final class PurchaseManager {
         }
     }
 
-    private func applyCacheMutation(_ mutation: EntitlementCacheMutation) {
-        guard let context = entitlementContext,
-              let entitlementStore
-        else {
+    private func applyCacheMutation(
+        _ mutation: EntitlementCacheMutation,
+        context: PurchaseEntitlementContext
+    ) async {
+        guard let entitlementStore else {
             return
         }
 
@@ -935,16 +971,20 @@ public final class PurchaseManager {
 
             case .write(let cache):
                 let data = try JSONEncoder().encode(cache)
-                try entitlementStore.set(
+                try await entitlementStore.set(
                     data,
                     for: context.storageAccount
                 )
 
             case .remove:
-                try entitlementStore.removeData(
+                try await entitlementStore.removeData(
                     for: context.storageAccount
                 )
             }
+        } catch VerifiedEntitlementStoreError.keychainError(let status) {
+            Self.logger.warning(
+                "Verified entitlement cache could not be updated (OSStatus \(status, privacy: .public)); live StoreKit state is unchanged."
+            )
         } catch {
             Self.logger.warning(
                 "Verified entitlement cache could not be updated; live StoreKit state is unchanged."

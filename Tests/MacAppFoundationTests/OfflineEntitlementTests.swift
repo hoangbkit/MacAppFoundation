@@ -1218,6 +1218,15 @@ final class OfflineEntitlementTests: XCTestCase {
         XCTAssertEqual(cache.lastObservedAt, offlineCheckAt)
     }
 
+    func testResolvedKeychainServiceDerivesFromBundleIdentifier() {
+        let resolved = VerifiedEntitlementCachePolicy.resolvedKeychainService()
+        if let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty {
+            XCTAssertEqual(resolved, "\(bundleID).MacAppFoundation.verified-entitlements")
+        } else {
+            XCTAssertEqual(resolved, "com.macappfoundation.purchases.verified-entitlements")
+        }
+    }
+
     private static func waitUntil(
         timeout: Duration = .seconds(1),
         condition: @escaping @MainActor () -> Bool

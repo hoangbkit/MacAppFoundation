@@ -37,7 +37,7 @@ MacAppFoundation now has six main areas:
 5. **Developer Tools** — a separate Debug-only developer console for StoreKit simulation, diagnostics, live SwiftLog inspection, analytics inspection/override, editable UserDefaults, replays, and app-defined developer actions.
 6. **First-party analytics** — application-level session accounting, bounded cumulative UTC-day event counters, runtime on/off (`setEnabled(_:)`), persisted or opt-in in-memory storage modes (`AppAnalyticsStorageMode`), 20-second default automatic upload interval, retry-safe batching, rate-limit backoff, and an injectable transport/state layer for deterministic tests.
 
-Verified StoreKit transactions remain the production authorization source of truth. MacAppFoundation never persists a bare `hasPro` flag. Apps may opt into an account-scoped, versioned Keychain cache of previously verified entitlement records for offline continuity.
+Verified StoreKit transactions remain the production authorization source of truth. MacAppFoundation never persists a bare `hasPro` flag. Apps may opt into an account-scoped, versioned Data Protection Keychain cache of previously verified entitlement records for offline continuity.
 
 ## Installation
 
@@ -326,7 +326,7 @@ await analytics.setEnabled(true)   // user opted back in
 
 Disabling takes effect immediately without reinstalling `.managesAnalytics(...)`: in-flight writes and uploads are fenced off, no final upload is performed, and locally pending analytics counters are cleared while the installation identity remains unchanged.
 
-By default, `storageMode` is `.persisted` (installation ID in Keychain and daily counters in `UserDefaults`). To keep both the installation ID and daily counters entirely in memory for the lifetime of a client instance—without reading or writing Keychain or `UserDefaults`—opt into `.inMemory`:
+By default, `storageMode` is `.persisted` (installation ID and daily counters in `UserDefaults`). To keep both the installation ID and daily counters entirely in memory for the lifetime of a client instance—without reading or writing `UserDefaults`—opt into `.inMemory`:
 
 ```swift
 let analytics = AppAnalyticsClient(

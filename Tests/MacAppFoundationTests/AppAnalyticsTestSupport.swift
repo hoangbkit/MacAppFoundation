@@ -1,5 +1,4 @@
 import Foundation
-import Security
 @testable import MacAppFoundation
 
 actor TestAnalyticsStateStore: AppAnalyticsStateStoring {
@@ -166,7 +165,6 @@ func makeTestAnalyticsConfiguration(
     appID: String = "analytics-test",
     appKey: String? = "test-key-123456789",
     enabled: Bool = true,
-    keychainService: String? = nil,
     stateStorageKey: String? = nil,
     appVersion: String? = "1.2.3",
     uploadInterval: TimeInterval = 21_600,
@@ -178,8 +176,6 @@ func makeTestAnalyticsConfiguration(
         appKey: appKey,
         baseURL: URL(string: "https://example.com")!,
         enabled: enabled,
-        keychainService: keychainService
-            ?? "com.hoangbkit.MacAppFoundationTests.\(UUID().uuidString)",
         stateStorageKey: stateStorageKey
             ?? "analytics-state-\(UUID().uuidString)",
         appVersion: appVersion,
@@ -189,12 +185,8 @@ func makeTestAnalyticsConfiguration(
     )
 }
 
-func deleteTestAnalyticsKeychainItems(service: String) {
-    let query: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: service,
-    ]
-    SecItemDelete(query as CFDictionary)
+func deleteTestAnalyticsInstallationID(for stateStorageKey: String) {
+    UserDefaults.standard.removeObject(forKey: "\(stateStorageKey).installation")
 }
 
 func testAnalyticsDate(_ value: String) -> Date {

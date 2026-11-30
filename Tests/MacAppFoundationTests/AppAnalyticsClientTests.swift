@@ -209,15 +209,15 @@ import Testing
     #expect(firstID == secondID)
 }
 
-@Test func inMemoryInstallationIDIsUniquePerClientAndDoesNotTouchKeychain() async throws {
-    let service = "com.hoangbkit.MacAppFoundationTests.InMemory.\(UUID().uuidString)"
-    let secureStore = AppAnalyticsSecureStore(service: service)
+@Test func inMemoryInstallationIDIsUniquePerClientAndDoesNotTouchUserDefaults() async throws {
+    let stateKey = "analytics-in-memory-id-\(UUID().uuidString)"
+    defer { deleteTestAnalyticsInstallationID(for: stateKey) }
 
     func trackedID() async throws -> String {
         let transport = TestAnalyticsTransport()
         let client = AppAnalyticsClient(
             configuration: makeTestAnalyticsConfiguration(
-                keychainService: service,
+                stateStorageKey: stateKey,
                 uploadInterval: 0,
                 storageMode: .inMemory
             ),
@@ -234,18 +234,18 @@ import Testing
     let first = try await trackedID()
     let second = try await trackedID()
     #expect(first != second)
-    #expect(try await secureStore.string(for: "analytics-test.installation") == nil)
+    #expect(UserDefaults.standard.string(forKey: "\(stateKey).installation") == nil)
 }
 
-@Test func inMemoryInstallationIDIgnoresKeychainIdentity() async throws {
-    let service = "com.hoangbkit.MacAppFoundationTests.InMemory.\(UUID().uuidString)"
-    defer { deleteTestAnalyticsKeychainItems(service: service) }
+@Test func inMemoryInstallationIDIgnoresPersistedIdentity() async throws {
+    let stateKey = "analytics-in-memory-ignore-\(UUID().uuidString)"
+    defer { deleteTestAnalyticsInstallationID(for: stateKey) }
 
     func trackedID(for mode: AppAnalyticsStorageMode) async throws -> String {
         let transport = TestAnalyticsTransport()
         let client = AppAnalyticsClient(
             configuration: makeTestAnalyticsConfiguration(
-                keychainService: service,
+                stateStorageKey: stateKey,
                 uploadInterval: 0,
                 storageMode: mode
             ),
@@ -259,9 +259,9 @@ import Testing
         return try #require(request.value(forHTTPHeaderField: "X-Installation-ID"))
     }
 
-    let keychainID = try await trackedID(for: .persisted)
+    let persistedID = try await trackedID(for: .persisted)
     let inMemoryID = try await trackedID(for: .inMemory)
-    #expect(inMemoryID != keychainID)
+    #expect(inMemoryID != persistedID)
 }
 
 @Test func inMemoryStorageModeDoesNotWriteUserDefaults() async throws {

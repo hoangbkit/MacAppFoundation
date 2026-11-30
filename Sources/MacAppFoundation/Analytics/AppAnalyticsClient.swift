@@ -225,7 +225,6 @@ public actor AppAnalyticsClient {
     private var configuration: AppAnalyticsConfiguration
     private let transport: any AppAnalyticsTransport
     private let stateStore: any AppAnalyticsStateStoring
-    private let secureStore: AppAnalyticsSecureStore
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private let now: @Sendable () -> Date
@@ -236,7 +235,7 @@ public actor AppAnalyticsClient {
     private var stateAccessInFlight = false
     private var stateAccessWaiters: [CheckedContinuation<Void, Never>] = []
     /// Installation identity used by `AppAnalyticsStorageMode.inMemory`. It lives only as
-    /// long as this client and is never written to the Keychain.
+    /// long as this client and is never written to `UserDefaults`.
     private var inMemoryInstallationID: String?
     /// Incremented whenever analytics transitions to disabled. Work captures the value
     /// when it starts and refuses to write or upload once it no longer matches, so a
@@ -268,7 +267,6 @@ public actor AppAnalyticsClient {
         self.configuration = configuration
         self.transport = transport
         self.stateStore = Self.makeStateStore(for: configuration)
-        self.secureStore = AppAnalyticsSecureStore(service: configuration.keychainService)
         self.encoder = Self.makeEncoder()
         self.decoder = Self.makeDecoder()
         self.now = Date.init
@@ -278,8 +276,8 @@ public actor AppAnalyticsClient {
     /// Creates a client that keeps daily counters in `stateStore`.
     ///
     /// The injected store is always used, regardless of `configuration.storageMode`.
-    /// The storage mode still decides whether the installation identity lives in the
-    /// Keychain (`.persisted`) or only in this client's memory (`.inMemory`).
+    /// The storage mode still decides whether the installation identity lives in
+    /// `UserDefaults` (`.persisted`) or only in this client's memory (`.inMemory`).
     public init(
         configuration: AppAnalyticsConfiguration,
         transport: any AppAnalyticsTransport,
@@ -288,7 +286,6 @@ public actor AppAnalyticsClient {
         self.configuration = configuration
         self.transport = transport
         self.stateStore = stateStore
-        self.secureStore = AppAnalyticsSecureStore(service: configuration.keychainService)
         self.encoder = Self.makeEncoder()
         self.decoder = Self.makeDecoder()
         self.now = Date.init
@@ -305,7 +302,6 @@ public actor AppAnalyticsClient {
         self.configuration = configuration
         self.transport = transport
         self.stateStore = stateStore
-        self.secureStore = AppAnalyticsSecureStore(service: configuration.keychainService)
         self.encoder = Self.makeEncoder()
         self.decoder = Self.makeDecoder()
         self.now = now
@@ -1162,7 +1158,7 @@ public actor AppAnalyticsClient {
     }
 
     /// Returns the client-scoped identity for `.inMemory` storage, creating it on first
-    /// use. Actor isolation makes the check-and-create atomic, and the Keychain is never
+    /// use. Actor isolation makes the check-and-create atomic, and `UserDefaults` is never
     /// consulted, so every client instance gets its own random identifier.
     private func inMemoryInstallationIdentity() throws -> String {
         if let inMemoryInstallationID { return inMemoryInstallationID }
@@ -1173,39 +1169,24 @@ public actor AppAnalyticsClient {
     }
 
     private func persistedInstallationID() async throws -> String {
-        let account = "\(configuration.appID).installation"
-        let gateKey = "installation|\(configuration.keychainService)|\(configuration.appID)"
+        let storageKey = configuration.installationStorageKey
+        let gateKey = "installation|\(storageKey)"
         await AppAnalyticsInstallationGate.shared.acquire(gateKey)
         do {
             try Task.checkCancellation()
             let value: String
-            if let stored = try await secureStore.string(for: account), !stored.isEmpty {
+            if let stored = UserDefaults.standard.string(forKey: storageKey), !stored.isEmpty {
                 value = stored
             } else {
                 let generated = UUID().uuidString.lowercased()
-                do {
-                    try await secureStore.set(generated, for: account)
-                    value = generated
-                } catch {
-                    if let racedValue = try? await secureStore.string(for: account),
-                       !racedValue.isEmpty {
-                        value = racedValue
-                    } else {
-                        throw error
-                    }
-                }
+                UserDefaults.standard.set(generated, forKey: storageKey)
+                value = generated
             }
             await AppAnalyticsInstallationGate.shared.release(gateKey)
             return value
         } catch {
             await AppAnalyticsInstallationGate.shared.release(gateKey)
-            if error is CancellationError {
-                throw error
-            }
-            if let analyticsError = error as? AppAnalyticsError {
-                throw analyticsError
-            }
-            throw AppAnalyticsError.storage("Secure analytics installation storage is unavailable.")
+            throw error
         }
     }
 
@@ -1678,7 +1659,7 @@ struct AppAnalyticsDeveloperSnapshot: Sendable {
         let baseURL: URL
         let endpointURL: URL
         let appKey: String?
-        let keychainService: String
+        let installationStorageKey: String
         let stateStorageKey: String
         let configuredAppVersion: String?
         let resolvedAppVersion: String?
@@ -1793,18 +1774,13 @@ extension AppAnalyticsClient {
         let installationIdentityError: String?
         switch configuration.storageMode {
         case .inMemory:
-            // Never consult the Keychain for in-memory clients.
+            // Never consult UserDefaults for in-memory clients.
             installationID = inMemoryInstallationID
             installationIdentityError = nil
         case .persisted:
-            let installationAccount = "\(configuration.appID).installation"
-            do {
-                installationID = try await secureStore.string(for: installationAccount)
-                installationIdentityError = nil
-            } catch {
-                installationID = nil
-                installationIdentityError = error.localizedDescription
-            }
+            let stored = UserDefaults.standard.string(forKey: configuration.installationStorageKey)
+            installationID = (stored?.isEmpty == false) ? stored : nil
+            installationIdentityError = nil
         }
 
         let days = state.days
@@ -1867,7 +1843,7 @@ extension AppAnalyticsClient {
                     path: "/v1/analytics/batch"
                 ),
                 appKey: configuration.appKey,
-                keychainService: configuration.keychainService,
+                installationStorageKey: configuration.installationStorageKey,
                 stateStorageKey: configuration.stateStorageKey,
                 configuredAppVersion: configuration.appVersion,
                 resolvedAppVersion: resolvedAppVersion(),

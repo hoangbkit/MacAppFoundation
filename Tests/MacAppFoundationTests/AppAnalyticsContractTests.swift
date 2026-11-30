@@ -366,13 +366,13 @@ import Testing
 }
 
 @Test func resetAnalyticsStatePreservesInstallationIdentity() async throws {
-    let service = "com.hoangbkit.MacAppFoundationTests.Reset.\(UUID().uuidString)"
-    defer { deleteTestAnalyticsKeychainItems(service: service) }
+    let stateKey = "analytics-reset-\(UUID().uuidString)"
+    defer { deleteTestAnalyticsInstallationID(for: stateKey) }
 
     let transport = TestAnalyticsTransport()
     let client = AppAnalyticsClient(
         configuration: makeTestAnalyticsConfiguration(
-            keychainService: service,
+            stateStorageKey: stateKey,
             uploadInterval: 86_400,
             storageMode: .persisted
         ),
@@ -400,11 +400,11 @@ import Testing
 }
 
 @Test func analyticsInstallationIdentityIsStableAcrossClientInstances() async throws {
-    let service = "com.hoangbkit.MacAppFoundationTests.Stable.\(UUID().uuidString)"
-    defer { deleteTestAnalyticsKeychainItems(service: service) }
+    let stateKey = "analytics-stable-\(UUID().uuidString)"
+    defer { deleteTestAnalyticsInstallationID(for: stateKey) }
 
     let configuration = makeTestAnalyticsConfiguration(
-        keychainService: service,
+        stateStorageKey: stateKey,
         uploadInterval: 86_400,
         storageMode: .persisted
     )
@@ -437,11 +437,11 @@ import Testing
 }
 
 @Test func concurrentAnalyticsClientsShareFirstInstallationIdentity() async throws {
-    let service = "com.hoangbkit.MacAppFoundationTests.Concurrent.\(UUID().uuidString)"
-    defer { deleteTestAnalyticsKeychainItems(service: service) }
+    let stateKey = "analytics-concurrent-\(UUID().uuidString)"
+    defer { deleteTestAnalyticsInstallationID(for: stateKey) }
 
     let configuration = makeTestAnalyticsConfiguration(
-        keychainService: service,
+        stateStorageKey: stateKey,
         uploadInterval: 86_400,
         storageMode: .persisted
     )

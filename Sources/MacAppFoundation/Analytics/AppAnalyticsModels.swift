@@ -2,11 +2,11 @@ import Foundation
 
 /// Where an `AppAnalyticsClient` keeps its installation identity and daily counters.
 public enum AppAnalyticsStorageMode: String, CaseIterable, Equatable, Hashable, Sendable {
-    /// Persists the installation ID in the Keychain and daily counters in `UserDefaults`.
+    /// Persists the installation ID and daily counters in `UserDefaults`.
     /// This is the default.
     case persisted
     /// Keeps the installation ID and daily counters in memory for the lifetime of the
-    /// client instance only. Neither the Keychain nor `UserDefaults` is read or written,
+    /// client instance only. `UserDefaults` is neither read nor written,
     /// and every new client starts with a fresh installation ID and empty counters.
     case inMemory
 }
@@ -19,7 +19,7 @@ public struct AppAnalyticsConfiguration: Sendable {
     public var appKey: String?
     public var baseURL: URL
     public var enabled: Bool
-    public var keychainService: String
+    private var _keychainService: String
     public var stateStorageKey: String
     public var appVersion: String?
     public var uploadInterval: TimeInterval
@@ -29,12 +29,25 @@ public struct AppAnalyticsConfiguration: Sendable {
     /// daily counters; the storage mode still controls the installation identity.
     public var storageMode: AppAnalyticsStorageMode
 
+    @available(
+        *,
+        deprecated,
+        message: "Analytics installation ID is now stored in UserDefaults; keychainService is ignored."
+    )
+    public var keychainService: String {
+        get { _keychainService }
+        set { _keychainService = newValue }
+    }
+
+    var installationStorageKey: String {
+        "\(stateStorageKey).installation"
+    }
+
     public init(
         appID: String,
         appKey: String? = nil,
         baseURL: URL,
         enabled: Bool = true,
-        keychainService: String = "com.hoangbkit.MacAppFoundation.AppAnalytics",
         stateStorageKey: String? = nil,
         appVersion: String? = nil,
         uploadInterval: TimeInterval = AppAnalyticsConfiguration.defaultUploadInterval,
@@ -45,13 +58,44 @@ public struct AppAnalyticsConfiguration: Sendable {
         self.appKey = appKey
         self.enabled = enabled
         self.baseURL = baseURL
-        self.keychainService = keychainService
+        self._keychainService = ""
         self.stateStorageKey = stateStorageKey
             ?? "com.hoangbkit.MacAppFoundation.analytics.\(appID)"
         self.appVersion = appVersion
         self.uploadInterval = max(0, uploadInterval)
         self.transportRetryCount = max(0, transportRetryCount)
         self.storageMode = storageMode
+    }
+
+    @available(
+        *,
+        deprecated,
+        message: "Analytics installation ID is now stored in UserDefaults; keychainService is ignored."
+    )
+    public init(
+        appID: String,
+        appKey: String? = nil,
+        baseURL: URL,
+        enabled: Bool = true,
+        keychainService: String,
+        stateStorageKey: String? = nil,
+        appVersion: String? = nil,
+        uploadInterval: TimeInterval = AppAnalyticsConfiguration.defaultUploadInterval,
+        transportRetryCount: Int = 1,
+        storageMode: AppAnalyticsStorageMode = .persisted
+    ) {
+        self.init(
+            appID: appID,
+            appKey: appKey,
+            baseURL: baseURL,
+            enabled: enabled,
+            stateStorageKey: stateStorageKey,
+            appVersion: appVersion,
+            uploadInterval: uploadInterval,
+            transportRetryCount: transportRetryCount,
+            storageMode: storageMode
+        )
+        self._keychainService = keychainService
     }
 }
 

@@ -16,7 +16,14 @@ public enum OfflineEntitlementPolicy: Sendable, Equatable {
 /// Policy for the opt-in verified entitlement cache.
 public struct VerifiedEntitlementCachePolicy: Sendable, Equatable {
     /// Keychain service used for persisted entitlement snapshots.
-    public let keychainService: String
+    @available(
+        *,
+        deprecated,
+        message: "Keychain service is now derived automatically from the app bundle identifier."
+    )
+    public var keychainService: String {
+        Self.resolvedKeychainService()
+    }
 
     /// Maximum offline lifetime for a non-consumable entitlement that is not
     /// directly purchased by the current account, such as Family Sharing.
@@ -27,13 +34,37 @@ public struct VerifiedEntitlementCachePolicy: Sendable, Equatable {
     public let clockRollbackTolerance: TimeInterval
 
     public init(
-        keychainService: String = "com.macappfoundation.purchases.verified-entitlements",
         sharedLifetimeMaxOfflineInterval: TimeInterval = 7 * 24 * 60 * 60,
         clockRollbackTolerance: TimeInterval = 5 * 60
     ) {
-        self.keychainService = keychainService
         self.sharedLifetimeMaxOfflineInterval = max(0, sharedLifetimeMaxOfflineInterval)
         self.clockRollbackTolerance = max(0, clockRollbackTolerance)
+    }
+
+    @available(
+        *,
+        deprecated,
+        message: "Keychain service is now derived automatically from the app bundle identifier; this parameter is ignored."
+    )
+    public init(
+        keychainService: String,
+        sharedLifetimeMaxOfflineInterval: TimeInterval = 7 * 24 * 60 * 60,
+        clockRollbackTolerance: TimeInterval = 5 * 60
+    ) {
+        _ = keychainService
+        self.init(
+            sharedLifetimeMaxOfflineInterval: sharedLifetimeMaxOfflineInterval,
+            clockRollbackTolerance: clockRollbackTolerance
+        )
+    }
+
+    static func resolvedKeychainService(bundle: Bundle = .main) -> String {
+        if let bundleID = bundle.bundleIdentifier?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !bundleID.isEmpty {
+            return "\(bundleID).MacAppFoundation.verified-entitlements"
+        }
+        return "com.macappfoundation.purchases.verified-entitlements"
     }
 }
 
@@ -434,49 +465,43 @@ enum OfflineEntitlementResolver {
     }
 }
 
-@MainActor
-protocol VerifiedEntitlementStoring: AnyObject {
-    func data(for account: String) throws -> Data?
-    func set(_ data: Data, for account: String) throws
-    func removeData(for account: String) throws
+protocol VerifiedEntitlementStoring: Sendable {
+    func data(for account: String) async throws -> Data?
+    func set(_ data: Data, for account: String) async throws
+    func removeData(for account: String) async throws
 }
 
-enum VerifiedEntitlementStoreError: Error {
-    case unavailable
+enum VerifiedEntitlementStoreError: Error, Equatable {
+    case keychainError(OSStatus)
 }
 
-@MainActor
-final class KeychainVerifiedEntitlementStore: VerifiedEntitlementStoring {
+actor KeychainVerifiedEntitlementStore: VerifiedEntitlementStoring {
     private let service: String
 
-    init(service: String) {
+    init(service: String = VerifiedEntitlementCachePolicy.resolvedKeychainService()) {
         self.service = service
     }
 
     func data(for account: String) throws -> Data? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
+        var query = baseQuery(for: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else {
-            throw VerifiedEntitlementStoreError.unavailable
+            throw VerifiedEntitlementStoreError.keychainError(status)
         }
         return data
     }
 
     func set(_ data: Data, for account: String) throws {
-        let lookup: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+        let lookup = baseQuery(for: account)
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
-        let attributes: [String: Any] = [kSecValueData as String: data]
         let updateStatus = SecItemUpdate(
             lookup as CFDictionary,
             attributes as CFDictionary
@@ -487,23 +512,37 @@ final class KeychainVerifiedEntitlementStore: VerifiedEntitlementStoring {
             insert[kSecValueData as String] = data
             insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             let addStatus = SecItemAdd(insert as CFDictionary, nil)
-            guard addStatus == errSecSuccess else {
-                throw VerifiedEntitlementStoreError.unavailable
+            if addStatus == errSecDuplicateItem {
+                let retryStatus = SecItemUpdate(
+                    lookup as CFDictionary,
+                    attributes as CFDictionary
+                )
+                guard retryStatus == errSecSuccess else {
+                    throw VerifiedEntitlementStoreError.keychainError(retryStatus)
+                }
+            } else if addStatus != errSecSuccess {
+                throw VerifiedEntitlementStoreError.keychainError(addStatus)
             }
         } else if updateStatus != errSecSuccess {
-            throw VerifiedEntitlementStoreError.unavailable
+            throw VerifiedEntitlementStoreError.keychainError(updateStatus)
         }
     }
 
     func removeData(for account: String) throws {
-        let query: [String: Any] = [
+        let query = baseQuery(for: account)
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw VerifiedEntitlementStoreError.keychainError(status)
+        }
+    }
+
+    private func baseQuery(for account: String) -> [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+            kSecUseDataProtectionKeychain as String: true,
+            kSecAttrSynchronizable as String: false,
         ]
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw VerifiedEntitlementStoreError.unavailable
-        }
     }
 }
